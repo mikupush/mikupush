@@ -14,6 +14,7 @@
 // You should have received a copy of the GNU General Public License
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+use super::icon::download_server_icon;
 use crate::AppContext;
 use crate::client::{Client, HealthCheckStatus};
 use crate::encoder::encode_image_base64;
@@ -150,7 +151,7 @@ async fn enrich_server_metadata(app_handle: AppHandle, server: Server) -> Server
             err
         })
         .ok();
-    let icon = download_server_icon(&app_handle, &server, &client)
+    let icon = download_server_icon(&app_handle, server.id, &client)
         .await
         .map_err(|err| {
             warn!("unable to get server icon: {}", err);
@@ -165,60 +166,6 @@ async fn enrich_server_metadata(app_handle: AppHandle, server: Server) -> Server
             .unwrap_or_else(|| server.name.clone()),
         icon: icon.or_else(|| server.icon.clone()),
         ..server
-    }
-}
-
-async fn download_server_icon(
-    app_handle: &AppHandle,
-    server: &Server,
-    client: &Client,
-) -> ServerResult<Option<String>> {
-    let icon_response = client.server_icon().await.map_err(|err| {
-        warn!("unable to get server icon: {}", err);
-        t!("errors.server.icon").to_string()
-    })?;
-    let Some((bytes, content_type)) = icon_response else {
-        return Ok(None);
-    };
-    let Some(extension) = icon_extension(content_type.as_deref()) else {
-        warn!(
-            "discarding server icon with unsupported content-type: {:?}",
-            content_type
-        );
-        return Ok(None);
-    };
-
-    let icons_dir = ResourceType::ServerIcon
-        .dir_path(app_handle)
-        .map_err(|err| {
-            warn!("unable to get server icons directory path: {}", err);
-            t!("errors.file_system.server_icon_access").to_string()
-        })?;
-
-    tokio::fs::create_dir_all(&icons_dir).await.map_err(|err| {
-        warn!("unable to create server icons directory: {}", err);
-        t!("errors.file_system.server_icon_access").to_string()
-    })?;
-
-    let icon_file_name = format!("{}{}", server.id, extension);
-    let icon_path = icons_dir.join(&icon_file_name);
-
-    tokio::fs::write(&icon_path, bytes).await.map_err(|err| {
-        warn!("unable to write server icon: {}", err);
-        t!("errors.file_system.server_icon_access").to_string()
-    })?;
-
-    Ok(Some(icon_file_name))
-}
-
-fn icon_extension(content_type: Option<&str>) -> Option<&str> {
-    match content_type.unwrap_or("").split(';').next().unwrap_or("") {
-        "image/png" => Some(".png"),
-        "image/jpeg" => Some(".jpg"),
-        "image/webp" => Some(".webp"),
-        "image/gif" => Some(".gif"),
-        "image/svg+xml" => Some(".svg"),
-        _ => None,
     }
 }
 
@@ -239,7 +186,7 @@ pub async fn set_connected_server(
         warn!("unable to find server by id: {}", err);
         t!("errors.database.internal_error")
     })?;
-    let mut server = match server {
+    let server = match server {
         Some(server) => server,
         None => {
             debug!("server with id {} not found", parsed_id);
@@ -260,20 +207,12 @@ pub async fn set_connected_server(
         return Err(t!("errors.server.health_check_down").to_string());
     }
 
-    let connected_at = server_repository
+    let server = server_repository
         .update_connected(server.id)
         .map_err(|err| {
             warn!("unable to update connected server: {}", err);
             t!("errors.server.change_server")
         })?;
-
-    server.healthy = true;
-    server.connected = true;
-    server.connected_at = Some(connected_at);
-    server_repository.save(server.clone()).map_err(|err| {
-        warn!("unable to update connected server health: {}", err);
-        t!("errors.server.change_server")
-    })?;
     current_server_state.set_server(server.clone());
     debug!("current server set to {} - {}", server.id, server.name);
 
@@ -390,10 +329,12 @@ pub fn update_server(app_context: State<AppContext>, server: Server) -> ServerRe
 
     let server_repository = ServerRepository::new(connection_pool);
 
-    server_repository.save(server.clone()).map_err(|err| {
-        warn!("unable to update server: {}", err);
-        t!("errors.server.update_server")
-    })?;
+    let server = server_repository
+        .update_alias(server.id, server.alias.as_deref(), server.use_alias)
+        .map_err(|err| {
+            warn!("unable to update server: {}", err);
+            t!("errors.server.update_server")
+        })?;
 
     debug!("server with id {} updated", server.id);
     Ok(server)

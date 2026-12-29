@@ -15,9 +15,16 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 mod commands;
+mod icon;
 mod persistence;
+mod refresh;
 mod server;
+
+use std::time::Duration;
 
 pub use commands::*;
 pub use persistence::*;
+pub(crate) use refresh::start_server_refresh;
 pub use server::*;
+
+const SERVER_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);

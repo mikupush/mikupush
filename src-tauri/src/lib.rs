@@ -37,7 +37,7 @@ mod window;
 use crate::database::{DbPool, create_database_connection};
 use crate::menu::setup_app_menu;
 use crate::resources::unpack_resources;
-use crate::server::initialize_current_server_state;
+use crate::server::{initialize_current_server_state, start_server_refresh};
 use crate::upload::{enqueue_upload_paths, start_upload_progress_sync, start_upload_queue_worker};
 use crate::window::{MAIN_WINDOW, initialize_main_window, restore_main_window};
 use log::{debug, warn};
@@ -213,6 +213,7 @@ fn setup_app(app: &mut App) -> GenericResult<()> {
     initialize_current_server_state(app.app_handle())?;
     start_upload_progress_sync(app.app_handle().clone());
     start_upload_queue_worker(app.app_handle().clone())?;
+    start_server_refresh(app.app_handle().clone(), db.clone());
     upload::start_archived_upload_status_sync(app.app_handle().clone(), db);
 
     #[cfg(target_os = "macos")]

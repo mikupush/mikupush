@@ -1,6 +1,6 @@
 [package]
 name = "mikupush"
-version = "0.1.15"
+version = "0.1.16"
 description = "Simple, lightweight, and open-source WeTransfer alternative for desktop, with anonymous sharing by default and self-hosted server support"
 authors = ["MikuPush"]
 edition = "2024"
