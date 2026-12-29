@@ -164,23 +164,66 @@ impl ServerRepository {
         Ok(models)
     }
 
-    pub fn update_connected(&self, id: Uuid) -> Result<chrono::DateTime<chrono::Utc>, DbError> {
+    pub fn update_connected(&self, id: Uuid) -> Result<Server, DbError> {
         let mut connection = self.connection_pool.get()?;
         let connected_at = chrono::Utc::now();
+        let server_id = id.to_string();
 
-        diesel::update(servers_table::table)
-            .set(servers_table::connected.eq(false))
+        connection.transaction(|connection| {
+            diesel::update(servers_table::table.filter(servers_table::connected.eq(true)))
+                .set(servers_table::connected.eq(false))
+                .execute(connection)?;
+
+            diesel::update(servers_table::table.find(&server_id))
+                .set((
+                    servers_table::connected.eq(true),
+                    servers_table::connected_at.eq(connected_at.naive_utc()),
+                    servers_table::healthy.eq(true),
+                ))
+                .execute(connection)?;
+
+            servers_table::table
+                .find(&server_id)
+                .first::<ServerModel>(connection)?
+                .try_into()
+        })
+    }
+
+    pub(super) fn update_alias(
+        &self,
+        id: Uuid,
+        alias: Option<&str>,
+        use_alias: bool,
+    ) -> Result<Server, DbError> {
+        let mut connection = self.connection_pool.get()?;
+        let server_id = id.to_string();
+
+        connection.transaction(|connection| {
+            diesel::update(servers_table::table.find(&server_id))
+                .set((
+                    servers_table::alias.eq(alias),
+                    servers_table::use_alias.eq(use_alias),
+                ))
+                .execute(connection)?;
+
+            servers_table::table
+                .find(&server_id)
+                .first::<ServerModel>(connection)?
+                .try_into()
+        })
+    }
+
+    pub(super) fn update_metadata(
+        &self,
+        id: Uuid,
+        name: &str,
+        icon: Option<&str>,
+    ) -> Result<(), DbError> {
+        let mut connection = self.connection_pool.get()?;
+        diesel::update(servers_table::table.find(id.to_string()))
+            .set((servers_table::name.eq(name), servers_table::icon.eq(icon)))
             .execute(&mut connection)?;
-
-        diesel::update(servers_table::table)
-            .filter(servers_table::id.eq(&id.to_string()))
-            .set((
-                servers_table::connected.eq(true),
-                servers_table::connected_at.eq(connected_at.naive_utc()),
-            ))
-            .execute(&mut connection)?;
-
-        Ok(connected_at)
+        Ok(())
     }
 
     pub fn save(&self, server: Server) -> Result<(), DbError> {
@@ -317,6 +360,33 @@ mod tests {
 
         let not_connected_model = find_by_id(not_connected_server.id, &mut connection).unwrap();
         assert_eq!(false, not_connected_model.connected);
+    }
+
+    #[test]
+    #[serial]
+    fn server_repository_metadata_and_alias_updates_should_preserve_each_others_fields() {
+        let db = test_database_connection();
+        let server = insert_test_server(&db);
+        let repository = ServerRepository::new(db);
+
+        repository
+            .update_metadata(server.id, "Updated server", Some("new.png"))
+            .unwrap();
+        let edited = repository
+            .update_alias(server.id, Some("My server"), true)
+            .unwrap();
+        assert_eq!("Updated server", edited.name);
+        assert_eq!(Some("new.png"), edited.icon.as_deref());
+
+        repository
+            .update_metadata(server.id, "Renamed server", None)
+            .unwrap();
+        let connected = repository.update_connected(server.id).unwrap();
+        assert_eq!("Renamed server", connected.name);
+        assert_eq!(None, connected.icon);
+        assert_eq!(Some("My server"), connected.alias.as_deref());
+        assert!(connected.use_alias);
+        assert!(connected.healthy);
     }
 
     #[test]
